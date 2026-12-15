@@ -4,7 +4,7 @@ import { kvConfigured, kvDel, kvGet, kvSet } from "./kv";
 import { pushConfigured } from "./webpush";
 
 /** Por ahora hay un solo dueño: una suscripción y un resumen. Con usuarios, la llave lleva su id. */
-export const KEYS = { sub: "wso:push:sub", state: "wso:push:state", sent: (k: string) => `wso:push:sent:${k}` };
+export const KEYS = { sub: "wso:push:sub", state: "wso:push:state", tick: "wso:push:tick", sent: (k: string) => `wso:push:sent:${k}` };
 
 export const SubscriptionSchema = z.object({
   endpoint: z.string().url().max(1000),
@@ -27,4 +27,5 @@ export async function getState(): Promise<PushSnapshot | null> {
   const p = PushSnapshotSchema.safeParse(raw);
   return p.success ? p.data : null;
 }
-export const setState = (s: PushSnapshot) => kvSet(KEYS.state, s, 60 * 60 * 24 * 3);
+/** 30 días: si no abres la app unos días, los recordatorios siguen saliendo. */
+export const setState = (s: PushSnapshot) => kvSet(KEYS.state, s, 60 * 60 * 24 * 30);

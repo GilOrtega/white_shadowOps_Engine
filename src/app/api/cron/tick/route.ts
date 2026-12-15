@@ -1,12 +1,13 @@
 import { dueReminders, localClock, pushDecision } from "@/hq/push";
 import { kvConfigured, kvOnce } from "@/hq/server/kv";
+import { kvSet } from "@/hq/server/kv";
 import { delSub, getState, getSub, KEYS, pushReady } from "@/hq/server/push-store";
 import { sendPush } from "@/hq/server/webpush";
 import { opsTick } from "@/ops/server/store";
 
 /**
  * Reloj de avisos: recordatorios de hábitos a su hora, "Rapo a la 0" y la idea del día (9 am).
- * Pégale cada 15 min desde Google Cloud Scheduler (o cron-job.org) con
+ * Le pega cada 15 min el workflow de GitHub Actions `push-tick.yml` con
  *   Authorization: Bearer <CRON_SECRET>
  * Vercel Hobby solo permite crons diarios; con ellos funcionan Rapo e idea del día, no las horas exactas.
  */
@@ -19,6 +20,7 @@ export async function GET(req: Request) {
   const ops = process.env.ANTHROPIC_API_KEY && kvConfigured() ? await opsTick().catch((e) => [`error:${String(e).slice(0, 80)}`]) : [];
   const ready = pushReady();
   if (!ready.ok) return Response.json({ ...ready, ops }, { status: 503 });
+  await kvSet(KEYS.tick, new Date().toISOString(), 60 * 60 * 24 * 7);
 
   const [sub, snap] = await Promise.all([getSub(), getState()]);
   if (!sub) return Response.json({ sent: [], ops, reason: "sin suscripción" });

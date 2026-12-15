@@ -1,0 +1,30 @@
+# Reloj de avisos de WhiteShadow: cada 15 min le pega a /api/cron/tick para que los recordatorios
+# (creatina, gym…) salgan a su hora. Vercel Hobby solo permite crons diarios; esto es gratis en repos públicos.
+# Necesita el secreto de Actions CRON_SECRET (mismo valor que en Vercel). Opcional: variable WSO_URL.
+name: push-tick
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: push-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Tick
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          WSO_URL: ${{ vars.WSO_URL || 'https://whiteshadow-ops-j4zu.vercel.app' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "Falta el secreto CRON_SECRET en GitHub Actions."; exit 0; fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 300 -H "Authorization: Bearer $CRON_SECRET" "$WSO_URL/api/cron/tick")
+          echo "HTTP $code"
+          [ "$code" = "200" ] || { echo "::warning::El tick respondió $code"; exit 1; }
