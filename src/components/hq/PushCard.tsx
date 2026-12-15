@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
-import { disablePush, enablePush, pushSupport, testPush, type PushSupport } from "@/hq/push-client";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { disablePush, enablePush, pushStatus, pushSupport, testPush, type PushStatus, type PushSupport } from "@/hq/push-client";
 import type { HqState } from "@/hq/schemas";
 import { useUiPrefs } from "@/hq/ui-prefs";
 import { useToday } from "@/hq/useToday";
@@ -16,12 +16,20 @@ export function PushCard({ hq }: { hq: HqState }) {
   const support = useSyncExternalStore<PushSupport | null>(noop, pushSupport, () => null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [status, setStatus] = useState<(PushStatus & { now: number }) | null>(null);
+  const refresh = useCallback(() => { void pushStatus(hq).then((st) => setStatus(st && { ...st, now: Date.now() })); }, [hq]);
+  useEffect(() => {
+    if (!push) return;
+    const id = window.setTimeout(refresh, 1500); // deja que la app renueve la suscripción primero
+    return () => window.clearTimeout(id);
+  }, [push, refresh]);
 
   async function run(f: () => Promise<{ ok: true } | { ok: false; message: string }>, okText: string) {
     setBusy(true);
     setMsg(null);
     const r = await f();
     setBusy(false);
+    refresh();
     setMsg(r.ok ? { ok: true, text: okText } : { ok: false, text: r.message });
   }
 
@@ -35,6 +43,7 @@ export function PushCard({ hq }: { hq: HqState }) {
         Tus hábitos a su hora (creatina, agua…), la idea del día de Sombra en la mañana, y si a las <b>2 pm</b> no has registrado comidas o a las <b>8–9 pm</b> te falta algo, un aviso de “Rapo a la 0”. Aunque la app esté cerrada. Si ya cumpliste, no te molesta.
       </p>
       <p className="text-xs text-mute">Al servidor solo va un resumen del día (qué misiones faltan), nunca tus comidas ni tu peso.</p>
+      {push && status && <StatusRow status={status} />}
       {support === "ios-instalar" && (
         <p className="rounded-xl bg-amber/10 px-3 py-2 text-sm text-amber">En iPhone: toca Compartir → <b>Agregar a inicio</b>, abre WhiteShadow desde ese ícono y actívalos ahí.</p>
       )}
@@ -57,9 +66,37 @@ export function PushCard({ hq }: { hq: HqState }) {
           <li>Corre <code className="text-accent">npm run push:keys</code> y pega las variables en Vercel.</li>
           <li>Vercel → Storage → <b>Upstash Redis</b> (gratis) y conéctalo al proyecto.</li>
           <li>Vuelve a desplegar. Rapo e idea del día salen con los crons diarios de Vercel.</li>
-          <li>Recordatorios a la hora exacta (creatina, agua…): en Google Cloud Scheduler crea un job cada 15 min que haga GET a <code className="text-accent">/api/cron/tick</code> con <code>Authorization: Bearer CRON_SECRET</code>.</li>
+          <li>Recordatorios a la hora exacta (creatina, gym…): en GitHub → Settings → Secrets and variables → Actions, crea el secreto <code className="text-accent">CRON_SECRET</code> con el mismo valor que en Vercel. El workflow <code>push-tick</code> le pega al reloj cada 15 min.</li>
         </ol>
       </details>
     </Card>
+  );
+}
+
+function ago(iso: string, now: number) {
+  const min = Math.round((now - new Date(iso).getTime()) / 60000);
+  if (min < 1) return "hace un momento";
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.round(min / 60);
+  return h < 48 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
+}
+
+/** Lo que de verdad pasa en el servidor: si tiene este celular y si el reloj de avisos está corriendo. */
+function StatusRow({ status }: { status: PushStatus & { now: number } }) {
+  const stale = !status.lastTick || status.now - new Date(status.lastTick).getTime() > 45 * 60 * 1000;
+  const rows: { ok: boolean; text: string }[] = [
+    status.thisDevice
+      ? { ok: true, text: "Este celular está registrado en el servidor." }
+      : { ok: false, text: status.subscribed ? "El servidor tiene otro dispositivo. Dale Apagar y Activar avisos aquí." : "El servidor no tiene tu celular. Dale Apagar y luego Activar avisos." },
+    stale
+      ? { ok: false, text: status.lastTick ? `El reloj de avisos corrió ${ago(status.lastTick, status.now)}: los recordatorios a su hora no van a llegar.` : "El reloj de avisos no ha corrido todavía." }
+      : { ok: true, text: `Reloj de avisos activo (última vuelta ${ago(status.lastTick!, status.now)}).` },
+  ];
+  return (
+    <ul className="flex flex-col gap-1 rounded-xl bg-black/25 px-3 py-2 text-[13px]">
+      {rows.map((r) => (
+        <li key={r.text} className="flex gap-2"><span aria-hidden="true">{r.ok ? "🟢" : "🟠"}</span><span className={r.ok ? "text-fg/85" : "text-amber"}>{r.text}</span></li>
+      ))}
+    </ul>
   );
 }

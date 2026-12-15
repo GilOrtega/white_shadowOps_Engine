@@ -62,6 +62,43 @@ export async function enablePush(hq: HqState, today: string): Promise<Res> {
   return res;
 }
 
+/**
+ * Re-registro silencioso: el celular puede renovar o perder su suscripción (iPhone lo hace) y el
+ * servidor la borra cuando ya no sirve. Cada vez que abres la app la volvemos a mandar.
+ * No pide permiso: si ya no está concedido, marca los avisos como apagados para que lo veas.
+ */
+export async function ensurePush(hq: HqState, today: string): Promise<Res> {
+  const vapid = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+  if (pushSupport() !== "ok" || !vapid || !hq.accessKey) return { ok: false, message: "Sin soporte." };
+  if (Notification.permission !== "granted") {
+    setUiPrefs({ push: false });
+    return { ok: false, message: "Sin permiso para avisos." };
+  }
+  try {
+    const reg = await navigator.serviceWorker.register("/sw.js");
+    await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(vapid) }));
+    return await post("/api/push/subscribe", hq.accessKey, { subscription: sub.toJSON(), snapshot: snapshotOf(hq, today, tz()) });
+  } catch {
+    return { ok: false, message: "No se pudo renovar la suscripción." };
+  }
+}
+
+export type PushStatus = { subscribed: boolean; thisDevice: boolean; lastTick: string | null };
+
+/** Lo que el servidor sabe de tus avisos (no lo que cree el celular). */
+export async function pushStatus(hq: HqState): Promise<PushStatus | null> {
+  if (!hq.accessKey || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration("/sw.js");
+    const endpoint = (await reg?.pushManager.getSubscription())?.endpoint ?? null;
+    const res = await fetch("/api/push/status", { method: "POST", headers: { "Content-Type": "application/json", "x-wso-key": hq.accessKey }, body: JSON.stringify({ endpoint }) });
+    return res.ok ? ((await res.json()) as PushStatus) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function disablePush(hq: HqState): Promise<Res> {
   try {
     const reg = await navigator.serviceWorker?.getRegistration("/sw.js");
@@ -79,6 +116,25 @@ export const testPush = (hq: HqState) => post("/api/push/test", hq.accessKey);
 export function usePushSync(hq: HqState | null, today: string | null) {
   const { push } = useUiPrefs();
   const last = useRef("");
+  const renewed = useRef(0);
+  const latest = useRef({ hq, today });
+  useEffect(() => {
+    latest.current = { hq, today };
+  });
+  const ready = Boolean(push && hq?.accessKey && today);
+  // Al abrir la app (y al volver a ella, máx. cada hora) renueva la suscripción en el servidor.
+  useEffect(() => {
+    if (!ready) return;
+    const renew = () => {
+      if (document.visibilityState !== "visible" || Date.now() - renewed.current < 60 * 60 * 1000) return;
+      renewed.current = Date.now();
+      const s = latest.current;
+      if (s.hq && s.today) void ensurePush(s.hq, s.today);
+    };
+    renew();
+    document.addEventListener("visibilitychange", renew);
+    return () => document.removeEventListener("visibilitychange", renew);
+  }, [ready]);
   useEffect(() => {
     if (!push || !hq || !today || !hq.accessKey) return;
     const snap = snapshotOf(hq, today, tz());

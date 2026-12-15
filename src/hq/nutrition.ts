@@ -179,6 +179,12 @@ export function alternatives(dish: Dish, skip: string[] = []) {
   return DISHES.filter((d) => d.slot === dish.slot && d.id !== dish.id && !skip.includes(d.id)).sort((a, b) => Math.abs(a.kcal - dish.kcal) - Math.abs(b.kcal - dish.kcal));
 }
 
+/** Todas las opciones de un tiempo de comida, en el orden del plan (las que marcaste "No me gusta" al final). */
+export function slotOptions(slot: Slot, skip: string[] = []) {
+  const all = DISHES.filter((d) => d.slot === slot);
+  return [...all.filter((d) => !skip.includes(d.id)), ...all.filter((d) => skip.includes(d.id))];
+}
+
 /** Lista del súper de la semana: suma cantidades del mismo ingrediente. */
 export function groceryList(menu: DayMenu[]) {
   const map = new Map<string, Ing>();
@@ -203,13 +209,15 @@ export function nextMeal(s: HqState, today: string, hour: number) {
   const leftK = t.kcal - L.kcalOf(d);
   const leftP = Math.max(0, t.proteinG - L.proteinOf(d));
   const slot: Slot = hour < 12 ? "desayuno" : hour < 16 ? "comida" : hour < 19 ? "colacion" : "cena";
-  const menu = weekMenu(s, weekStartOf(today));
-  const dish = menu[L.weekdayIndex(today)]!.meals.find((m) => m.slot === slot)!.dish;
+  const week = weekStartOf(today);
+  const day = L.weekdayIndex(today);
+  const meal = weekMenu(s, week)[day]!.meals.find((m) => m.slot === slot)!;
+  const dish = meal.dish;
   const time = SLOTS.find((x) => x.id === slot)!.time;
   const text = slot === "colacion"
     ? "A las 5:00 pm toca tu batido de proteína. Si te da hambre antes: pepino, jícama o gelatina sin azúcar."
-    : `Opción del plan para hoy (${time}). Si se te antoja otra de las opciones de tu nutrióloga, cámbiala en el menú.`;
-  return { slot, leftK, leftP, dish, text };
+    : meal.swapped ? `La escogiste tú para hoy (${time}).` : `Opción del plan para hoy (${time}). Si se te antoja otra, cámbiala.`;
+  return { slot, leftK, leftP, dish, text, swapped: meal.swapped, key: swapKey(week, day, slot) };
 }
 
 /** Lunes de la semana de una fecha (AAAA-MM-DD). */

@@ -65,6 +65,17 @@ assert.equal(nm.slot, "comida");
 assert.equal(nm.dish.id, N.weekMenu(s, "2026-11-16")[2]!.meals[1]!.dish.id);
 assert.equal(N.nextMeal(s, day, 17).dish.id, "p-shake");
 
+// Cambiar la comida de hoy por otra opción de la dieta
+assert.equal(nm.swapped, false);
+assert.equal(N.slotOptions("comida").length, 6);
+assert.equal(N.slotOptions("comida", ["c-ceviche"]).at(-1)!.id, "c-ceviche");
+const otraHoy = N.slotOptions("comida").find((d) => d.id !== nm.dish.id)!;
+const sw = HqStateSchema.parse({ ...s, nutrition: { ...s.nutrition, swaps: { [nm.key]: otraHoy.id } } });
+const nm2 = N.nextMeal(sw, day, 14);
+assert.equal(nm2.dish.id, otraHoy.id);
+assert.equal(nm2.swapped, true);
+assert.equal(N.weekMenu(sw, "2026-11-16")[2]!.meals[1]!.dish.id, otraHoy.id);
+
 // Lista del día: indicaciones de la nutrióloga desde el 15 nov
 const c = dayChecklist(s, "2026-11-16");
 assert.equal(c.items.filter((i) => i.group === "plan").length, PLAN_CHECKS.length);

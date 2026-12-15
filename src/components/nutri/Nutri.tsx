@@ -52,6 +52,7 @@ function TodayCard({ hq, today, hour, t }: { hq: HqState; today: string; hour: n
   const d = L.dayOf(hq, today);
   const next = N.nextMeal(hq, today, hour);
   const slot = N.SLOTS.find((s) => s.id === next.slot)!;
+  const [open, setOpen] = useState(false);
   return (
     <section aria-labelledby="nutri-hoy" className="glass flex flex-col gap-4 rounded-[26px] p-5">
       <h2 id="nutri-hoy" className="font-display text-[20px] font-bold tracking-[-0.02em]">Hoy</h2>
@@ -62,17 +63,19 @@ function TodayCard({ hq, today, hour, t }: { hq: HqState; today: string; hour: n
       <div className="flex flex-col gap-2 rounded-2xl bg-black/25 p-4">
         <p className="text-[12px] font-semibold uppercase tracking-wide text-mute">Tu siguiente comida · {slot.label}</p>
         <p className="text-[14px] text-fg/85">{next.text}</p>
-        {next.dish && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-[16px] font-semibold">{next.dish.name}</p>
-              <p className="text-[13px] text-mute">{next.dish.portion}</p>
-            </div>
-            <button type="button" className={btn.ghost} onClick={() => actions.addMeal(today, { name: next.dish!.name.slice(0, 80), kcal: next.dish!.kcal, proteinG: next.dish!.p, source: "manual" })}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[16px] font-semibold">{next.dish.name}</p>
+            <p className="text-[13px] text-mute">{next.dish.portion}</p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={btn.chip} onClick={() => actions.addMeal(today, { name: next.dish.name.slice(0, 80), kcal: next.dish.kcal, proteinG: next.dish.p, source: "manual" })}>
               <Icon name="check" size={16} />Me lo comí
             </button>
+            <SwapButton hq={hq} next={next} open={open} setOpen={setOpen} />
           </div>
-        )}
+        </div>
+        {open && <SwapList hq={hq} next={next} onDone={() => setOpen(false)} />}
       </div>
     </section>
   );
@@ -259,19 +262,74 @@ function AskCard({ hq, today, t }: { hq: HqState; today: string; t: N.Targets })
   );
 }
 
-/** Versión corta para la sección Comidas de Hoy. */
+type Next = ReturnType<typeof N.nextMeal>;
+
+/** Botón "Cambiar" de la comida que toca; no aparece si ese tiempo solo tiene una opción (el batido). */
+function SwapButton({ hq, next, open, setOpen }: { hq: HqState; next: Next; open: boolean; setOpen: (v: boolean) => void }) {
+  if (N.slotOptions(next.slot, hq.nutrition.skip).length < 2) return null;
+  return (
+    <button type="button" className={btn.chip} aria-expanded={open} onClick={() => setOpen(!open)}>
+      {open ? "Cerrar" : "Cambiar"}
+    </button>
+  );
+}
+
+/** Todas las opciones de la dieta para ese tiempo de comida; la que está puesta hoy va marcada. */
+function SwapList({ hq, next, onDone }: { hq: HqState; next: Next; onDone: () => void }) {
+  const slot = N.SLOTS.find((s) => s.id === next.slot)!;
+  const opts = N.slotOptions(next.slot, hq.nutrition.skip);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-[12px] text-mute">Opciones de tu {slot.label.toLowerCase()} · elige una para hoy</p>
+      <ul role="radiogroup" aria-label={`Opciones de ${slot.label.toLowerCase()}`} className="flex flex-col gap-1">
+        {opts.map((d) => {
+          const on = d.id === next.dish.id;
+          const disliked = hq.nutrition.skip.includes(d.id);
+          return (
+            <li key={d.id}>
+              <button type="button" role="radio" aria-checked={on}
+                onClick={() => { if (!on) actions.swapDish(next.key, d.id); onDone(); }}
+                className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[14px] ${on ? "bg-lime/12 ring-1 ring-lime/50" : "bg-black/25 hover:bg-white/[0.06]"}`}>
+                <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${on ? "border-lime bg-lime text-ink" : "border-white/25"}`}>{on && <Icon name="check" size={12} strokeWidth={3} />}</span>
+                <span className="min-w-0 flex-1">
+                  <span className={`block truncate font-medium ${disliked ? "text-mute" : ""}`}>{d.name}</span>
+                  <span className="block truncate text-[12px] text-mute">{d.portion}</span>
+                </span>
+                <span className="shrink-0 tnum text-[13px] text-mute">≈ {d.kcal} kcal</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {next.swapped && (
+        <button type="button" className="self-start text-[13px] font-semibold text-iris" onClick={() => { actions.swapDish(next.key, null); onDone(); }}>
+          Volver a la que tocaba
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Versión corta para la sección Comidas de Hoy: muestra lo que toca y deja cambiarlo ahí mismo. */
 export function NutriTip({ hq, today, hour }: { hq: HqState; today: string; hour: number }) {
   const next = N.nextMeal(hq, today, hour);
   const slot = N.SLOTS.find((s) => s.id === next.slot)!;
+  const [open, setOpen] = useState(false);
   return (
-    <Link href="/nutri" className="glass flex items-center gap-3 rounded-2xl px-4 py-3 hover:bg-white/[0.06]">
-      <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-mint/15 text-mint"><Icon name="leaf" size={20} /></span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[12px] font-semibold uppercase tracking-wide text-mute">Tu plan · {slot.label} {slot.time}</span>
-        <span className="truncate text-[14px] font-semibold">{next.dish?.name ?? "Revisa tu menú"}</span>
-        <span className="truncate text-[12px] text-mute">{next.text}</span>
-      </span>
-      <Icon name="arrow" size={16} />
-    </Link>
+    <div className="glass flex flex-col gap-3 rounded-2xl px-4 py-3">
+      <div className="flex items-center gap-3">
+        <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-mint/15 text-mint"><Icon name="leaf" size={20} /></span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-[12px] font-semibold uppercase tracking-wide text-mute">Tu plan · {slot.label} {slot.time}</span>
+          <span className="truncate text-[14px] font-semibold">{next.dish.name}</span>
+          <span className="truncate text-[12px] text-mute">{next.text}</span>
+        </span>
+        <SwapButton hq={hq} next={next} open={open} setOpen={setOpen} />
+        <Link href="/nutri" aria-label="Ver tu plan de la semana" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-mute hover:text-fg">
+          <Icon name="arrow" size={16} />
+        </Link>
+      </div>
+      {open && <SwapList hq={hq} next={next} onDone={() => setOpen(false)} />}
+    </div>
   );
 }
