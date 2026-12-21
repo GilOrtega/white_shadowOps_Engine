@@ -11,7 +11,8 @@ import { useHour, useToday } from "@/hq/useToday";
 import { CommandCenter, WorkMoney } from "./CommandCenter";
 import { Fold } from "./Fold";
 import { Hero } from "./Hero";
-import { DayChecklist, GymBanner, SombraEvolution, TodayHeader } from "./Flames";
+import { DayChecklist, GymBanner, SombraEvolution } from "./Flames";
+import { PlayerCard } from "./PlayerCard";
 import { NutriTip } from "../nutri/Nutri";
 import { HabitsToday } from "./Proactive";
 import { Mascot } from "./Mascot";
@@ -41,7 +42,7 @@ export function DashboardView({ hq, today, hour = 12 }: { hq: HqState; today: st
   const gymDay = training.kind === "gym";
   return (
     <div className="flex flex-col gap-5">
-      <TodayHeader hq={hq} today={today} dateLabel={longDate(today)} />
+      <PlayerCard hq={hq} today={today} dateLabel={longDate(today)} />
 
       <DayChecklist hq={hq} today={today} />
 

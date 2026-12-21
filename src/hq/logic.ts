@@ -177,19 +177,30 @@ export function dangerCore(x: { hour: number; required: string[]; left: string[]
   return { level: "ok", pct, title: "En tiempo", detail: `Te falta ${what}. Primero lo difícil.`, hoursLeft };
 }
 
-export const XP = { day: 100, clip: 25, weight: 10, perLevel: 300 } as const;
+export const XP = { day: 100, clip: 25, weight: 10, perLevel: 300, train: 20, habit: 10, plan: 5, todo: 5 } as const;
+
+/** XP que deja un día: bono por día cumplido + cada cosa que palomeaste. */
+export function dayXp(d: DayLog, complete: boolean): number {
+  let xp = complete ? XP.day : 0;
+  if (d.clipDone) xp += XP.clip;
+  if (d.weightKg !== null) xp += XP.weight;
+  if (d.trainingDone) xp += XP.train;
+  xp += (d.habitsDone?.length ?? 0) * XP.habit;
+  xp += (d.planDone?.length ?? 0) * XP.plan;
+  xp += (d.todos ?? []).filter((t) => t.done).length * XP.todo;
+  return xp;
+}
+
+/** XP ganada en una fecha (0 si ese día no se abrió la app). */
+export const xpOn = (s: HqState, date: string) => (date in s.days ? dayXp(s.days[date]!, isDayComplete(s, date)) : 0);
 
 export function progress(s: HqState) {
   let xp = 0;
   let completeDays = 0;
   for (const date of Object.keys(s.days)) {
-    const d = s.days[date]!;
-    if (isDayComplete(s, date)) {
-      xp += XP.day;
-      completeDays++;
-    }
-    if (d.clipDone) xp += XP.clip;
-    if (d.weightKg !== null) xp += XP.weight;
+    const complete = isDayComplete(s, date);
+    if (complete) completeDays++;
+    xp += dayXp(s.days[date]!, complete);
   }
   return { xp, completeDays, level: Math.floor(xp / XP.perLevel) + 1, intoLevel: xp % XP.perLevel, perLevel: XP.perLevel };
 }
