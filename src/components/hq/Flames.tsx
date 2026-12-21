@@ -4,6 +4,7 @@ import { useState } from "react";
 import * as F from "@/hq/flames";
 import * as L from "@/hq/logic";
 import { gymBanner } from "@/hq/motivation";
+import { itemXp } from "@/hq/rpg";
 import type { HqState } from "@/hq/schemas";
 import { actions } from "@/hq/store";
 import { MascotFace } from "./Mascot";
@@ -130,6 +131,13 @@ export function DayChecklist({ hq, today }: { hq: HqState; today: string }) {
   );
 }
 
+/** Cuánta XP te da palomear este renglón. */
+function XpTag({ it }: { it: F.ChecklistItem }) {
+  const xp = itemXp(it);
+  if (xp === null) return null;
+  return <span className={`shrink-0 text-[11px] font-bold tnum ${it.done ? "text-lime" : "text-amber/80"}`}>+{xp} XP</span>;
+}
+
 function Row({ it, today }: { it: F.ChecklistItem; today: string }) {
   const content = (
     <>
@@ -140,6 +148,7 @@ function Row({ it, today }: { it: F.ChecklistItem; today: string }) {
         </span>
         {it.detail && <span className="text-[12px] text-mute">{it.detail}</span>}
       </span>
+      <XpTag it={it} />
       {it.required && <span className="shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-mute">Reto</span>}
       {it.bonus && <span className="shrink-0 rounded-full bg-iris/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-iris">Extra</span>}
     </>
@@ -165,7 +174,7 @@ function Row({ it, today }: { it: F.ChecklistItem; today: string }) {
 export function SombraEvolution({ hq, today }: { hq: HqState; today: string }) {
   const ev = F.evolution(hq, today);
   return (
-    <section aria-labelledby="evo-h" className="glass flex flex-col gap-5 rounded-[26px] p-5">
+    <section id="evolucion" aria-labelledby="evo-h" className="glass flex scroll-mt-6 flex-col gap-5 rounded-[26px] p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="evo-h" className="font-display text-[19px] font-bold tracking-[-0.02em]">La evolución de tu Sombra</h2>
         <span className="text-[13px] text-mute">{ev.streak === 1 ? "1 semana perfecta seguida" : `${ev.streak} semanas perfectas seguidas`} · récord {ev.best}</span>

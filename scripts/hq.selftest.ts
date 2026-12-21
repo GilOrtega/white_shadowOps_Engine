@@ -1,4 +1,5 @@
 /** Pruebas de la lógica del centro de mando.  npx tsx scripts/hq.selftest.ts */
+import * as R from "../src/hq/rpg";
 import assert from "node:assert/strict";
 import * as L from "../src/hq/logic";
 import { defaultState, HqStateSchema, type HqState } from "../src/hq/schemas";
@@ -61,9 +62,14 @@ function main() {
   // niveles
   s = withDay(s, TODAY, { clipDone: true, weightKg: 87.4 });
   const p = L.progress(s);
-  assert.equal(p.xp, 3 * 100 + 25 + 10);
+  assert.equal(p.xp, 3 * 100 + 25 + 10 + 3 * L.XP.train);
+  assert.equal(L.xpOn(s, TODAY), 100 + 25 + 10 + L.XP.train);
   assert.equal(p.level, 2);
   assert.equal(p.completeDays, 3);
+  const st = R.stats(s, TODAY);
+  assert.deepEqual(st.map((x) => x.key), ["DIS", "STR", "CON", "FOC", "CRE"]);
+  assert.ok(st.every((x) => Number.isInteger(x.value) && x.value >= 0 && x.value <= 10), "stats de 0 a 10");
+  assert.equal(R.player(s, TODAY).today, L.xpOn(s, TODAY));
 
   // rangos y mapa del reto
   assert.deepEqual([L.rankInfo(0).name, L.rankInfo(335).name, L.rankInfo(335).toNext, L.rankInfo(335).nextName], ["Recluta", "Soldado", 265, "Cabo"]);
