@@ -85,6 +85,10 @@ export function buildAss(args: {
   hook?: { text: string; durationSec: number } | null;
   /** Etiqueta fija arriba a la izquierda todo el video (ej. "DÍA 3 DE 60"). */
   badge?: string | null;
+  /** Textos de los pasos de una historia (tiempos relativos al clip). */
+  labels?: { text: string; start: number; end: number }[];
+  /** Distancia desde arriba de los `labels`, en px. */
+  labelTop?: number;
 }): string {
   const { style } = args;
   const rel = wordsInClip(args.words, args.clipStart, args.clipEnd);
@@ -158,6 +162,10 @@ export function buildAss(args: {
       Math.round(args.height * 0.06),
       1,
     ].join(","),
+    ...(args.labels?.length
+      ? [["Style: Label", style.fontName, Math.round(style.fontSize * 0.95), hexToAss("#FFD400"), hexToAss("#FFD400"), hexToAss("#000000"), hexToAss("#000000"),
+          -1, 0, 0, 0, 100, 100, 0, 0, 1, 8, 0, 8, 50, 50, args.labelTop ?? Math.round(args.height * 0.14), 1].join(",")]
+      : []),
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -170,6 +178,11 @@ export function buildAss(args: {
   if (hookText) {
     const hookEnd = Math.min(args.hook!.durationSec, Math.max(0.5, args.clipEnd - args.clipStart));
     events.push(`Dialogue: 1,${assTime(0)},${assTime(hookEnd)},Hook,,0,0,0,,${escapeAss(hookText)}`);
+  }
+  for (const l of args.labels ?? []) {
+    // El dinero ganado ("+$5,400") en verde: se lee solo.
+    const color = /^\+\s?\$/.test(l.text) ? `{\\c${hexToAss("#3DFF6E")}}` : "";
+    events.push(`Dialogue: 1,${assTime(l.start)},${assTime(l.end)},Label,,0,0,0,,${color}${escapeAss(l.text.toLocaleUpperCase("es-MX"))}`);
   }
   for (const chunk of chunks) {
     for (let i = 0; i < chunk.length; i++) {

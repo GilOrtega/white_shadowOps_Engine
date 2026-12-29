@@ -24,8 +24,15 @@ Solo para **los streams de Gil** (NotGilOrtega). No cortes streams de otros crea
 npm run clipper -- "<ruta del stream>" --max 8
 ```
 - `--contexto "GTA RP con amigos, persecución"` si Gil cuenta de qué fue el stream.
+- `--historias 3` cuántos Shorts "con historia" armar (2 por defecto, 0 = apagado).
 - `--sin-subir` para probar sin mandar nada a la app.
 - Es reanudable: si se corta, vuelve a correr el mismo comando.
+
+### Historias (varios tramos en un Short)
+Claude ve cuadros de la grabación cada 4 s y une gancho → pasos → acción → resultado. Deja `historias/*.mp4`, `historias/youtube.md`
+(títulos, descripción, hashtags, miniatura) e `historias.json`. Si Gil pide "falta cuando apago la alarma": agrega ese tramo en
+`historias.json` (`start`, `end` en segundos y `label`) en orden cronológico y corre el mismo comando; solo se re-edita lo que cambió, sin gastar API.
+Antes de poner un label, mira el cuadro: no nombres algo que no se ve.
 
 ## 4. Revisar
 Muéstrale la tabla final (PASS / WARN / FAIL con notas). Los FAIL no se suben. Si muchos salen FAIL por "pantalla negra",

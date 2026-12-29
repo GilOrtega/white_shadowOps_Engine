@@ -2,6 +2,10 @@
  * Clipper de streams (en tu PC, gratis): tu grabación de OBS → Shorts listos en la app.
  *   npm run clipper -- "D:\OBS\2026-12-01 21-03-11.mkv"
  *   npm run clipper -- "<video>" --max 8 --sin-subir
+ *   npm run clipper -- "<video>" --historias 3     (Shorts que unen varios tramos; 2 por defecto, 0 = apagado)
+ *
+ * Historias: quedan en <carpeta>/historias/*.mp4 con youtube.md (títulos, descripción, miniatura).
+ * Para ajustar una, edita historias.json (segundos y textos) y vuelve a correr el mismo comando: no gasta API.
  *
  * Pasos: audio → volumen (momentos fuertes) → Whisper (gratis) → Claude elige → render 9:16 → revisión → sube a la app.
  * Cámara: pon en .env.local  CLIPPER_CAM=x,y,ancho,alto  (fracciones 0..1 de dónde está tu cámara en la escena de OBS).
@@ -14,6 +18,7 @@ import { upload } from "@vercel/blob/client";
 import { AnthropicStructuredLlm, isEngineError } from "../src/engine";
 import { WhisperTranscriber } from "../src/engine/ingest/whisper";
 import type { Layout } from "../src/engine/media";
+import { runStories } from "../src/engine/story";
 import { runLocalPipeline, type PipelineStep } from "../src/engine/pipeline/local";
 
 const LABEL: Record<PipelineStep, string> = {
@@ -31,7 +36,16 @@ export function layoutFor(cam: string | undefined): Layout {
   const [x, y, w, h] = cam.split(",").map(Number);
   const ok = [x, y, w, h].every((n) => Number.isFinite(n) && n! >= 0 && n! <= 1) && w! > 0 && h! > 0 && x! + w! <= 1.0001 && y! + h! <= 1.0001;
   if (!ok) throw new Error(`CLIPPER_CAM inválido ("${cam}"). Formato: x,y,ancho,alto en fracciones, ej. 0.72,0.68,0.28,0.32`);
-  return { mode: "split", top: { x: x!, y: y!, w: w!, h: h! }, bottom: { x: 0.2, y: 0, w: 0.6, h: 1 }, topRatio: 0.38 };
+  return { mode: "split", top: { x: x!, y: y!, w: w!, h: h! }, bottom: gameRect(x!, y!, w!, h!), topRatio: 0.38 };
+}
+
+/** Panel del juego. Si la cámara tapa el centro (arriba o abajo), recorta solo la parte libre para no salir dos veces. */
+export function gameRect(x: number, y: number, w: number, h: number) {
+  const overlap = Math.min(0.8, x + w) - Math.max(0.2, x);
+  const above = y;
+  const below = 1 - (y + h);
+  if (overlap <= 0.1 || Math.max(above, below) < 0.5) return { x: 0.2, y: 0, w: 0.6, h: 1 };
+  return below >= above ? { x: 0.2, y: y + h, w: 0.6, h: below } : { x: 0.2, y: 0, w: 0.6, h: above };
 }
 
 async function main() {
@@ -53,12 +67,17 @@ async function main() {
   });
 
   const t0 = Date.now();
+  const nHist = Number(arg("--historias") ?? 2);
+  if (!Number.isInteger(nHist) || nHist < 0 || nHist > 10) throw new Error("--historias debe ser un número entre 0 y 10.");
+  const layout = layoutFor(process.env.CLIPPER_CAM);
+  const context = arg("--contexto") ?? "Stream de GTA en PS5, en español mexicano, con cámara.";
+  const llm = new AnthropicStructuredLlm();
   const res = await runLocalPipeline(
     {
       videoPath: video,
       outDir: arg("--out") ?? "./out/streams",
-      layout: layoutFor(process.env.CLIPPER_CAM),
-      context: arg("--contexto") ?? "Stream de GTA en PS5, en español mexicano, con cámara.",
+      layout,
+      context,
       maxClips: Number(arg("--max") ?? 8),
       loudness: true,
       qa: true,
@@ -66,7 +85,7 @@ async function main() {
     },
     {
       transcriber: new WhisperTranscriber(),
-      llm: new AnthropicStructuredLlm(),
+      llm,
       signal: ac.signal,
       onEvent: (e) => {
         if (e.type === "step") {
@@ -83,11 +102,35 @@ async function main() {
   console.log(`\n\n${rows.length} clips en ${res.jobDir} (${((Date.now() - t0) / 60000).toFixed(1)} min)`);
   console.table(rows.map(({ r, c, q }) => ({ revision: q.level.toUpperCase(), gancho: c.hookText, dur: `${Math.round(r.durationSec)}s`, puntos: c.scores.final, notas: q.notes.join(", ") })));
 
+  // Historias: si algo falla aquí, los clips normales ya están y se suben igual.
+  let hist: Awaited<ReturnType<typeof runStories>> = { renders: [], dropped: [] };
+  let histError: unknown = null;
+  if (nHist > 0) {
+    console.log("");
+    try {
+      hist = await runStories({ videoPath: video, jobDir: res.jobDir, transcript: res.transcript, layout, context, max: nHist }, { llm, signal: ac.signal, log: console.log });
+      if (hist.renders.length) {
+        console.table(hist.renders.map((r) => ({ revision: r.qa.level.toUpperCase(), historia: r.story.topic, dur: `${Math.round(r.durationSec)}s`, tramos: r.story.beats.length, notas: r.qa.notes.join(", ") })));
+        console.log(`Títulos y descripciones: ${res.jobDir}/historias/youtube.md`);
+      } else console.log("No encontré una historia completa en esta grabación.");
+      for (const d of hist.dropped) console.log(`  descartada: ${d.topic} (${d.reason})`);
+    } catch (err) {
+      if (ac.signal.aborted) throw err;
+      histError = err;
+      console.error(`⚠ Las historias fallaron: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  if (histError) process.exitCode = 1;
   if (!subir) return;
   let n = 0;
-  for (const { r, c, q } of rows) {
-    if (q.level === "fail") continue;
-    const blob = await upload(`shorts/out/stream-${res.jobId}-${c.id}.mp4`, new Blob([await readFile(r.outputPath)], { type: "video/mp4" }), {
+  const all = [
+    ...hist.renders.map((r) => ({ id: `historia-${r.id}`, path: r.outputPath, sec: r.durationSec, hook: r.story.youtube.titles[0]!, text: r.transcript, qa: r.qa })),
+    ...rows.map(({ r, c, q }) => ({ id: c.id, path: r.outputPath, sec: r.durationSec, hook: c.hookText, text: c.transcriptExcerpt, qa: q })),
+  ];
+  for (const it of all) {
+    if (it.qa.level === "fail") continue;
+    const blob = await upload(`shorts/out/stream-${res.jobId}-${it.id}.mp4`, new Blob([await readFile(it.path)], { type: "video/mp4" }), {
       access: "public",
       handleUploadUrl: `${base}/api/engine/upload`,
       clientPayload: JSON.stringify({ key }),
@@ -97,11 +140,11 @@ async function main() {
     const reg = await fetch(`${base}/api/engine/clips`, {
       method: "POST",
       headers: { "x-wso-key": key, "Content-Type": "application/json" },
-      body: JSON.stringify({ result: { url: blob.url, pathname: blob.pathname, durationSec: Math.round(r.durationSec * 10) / 10 }, hook: c.hookText.slice(0, 80), transcript: c.transcriptExcerpt.slice(0, 4000), qa: { level: q.level, notes: q.notes } }),
+      body: JSON.stringify({ result: { url: blob.url, pathname: blob.pathname, durationSec: Math.round(it.sec * 10) / 10 }, hook: it.hook.slice(0, 80), transcript: it.text.slice(0, 4000), qa: { level: it.qa.level, notes: it.qa.notes } }),
     });
     if (!reg.ok) throw new Error(`La app respondió ${reg.status} al registrar el clip (¿WSO_API_SECRET correcto?).`);
     n++;
-    console.log(`↑ subido: ${c.hookText}`);
+    console.log(`↑ subido: ${it.hook}`);
   }
   console.log(`\n${n} clips subidos. Revísalos en WhiteShadow → Contenido → Motor.`);
 }
