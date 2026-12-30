@@ -31,6 +31,15 @@ export async function kvGet<T>(key: string): Promise<T | null> {
   }
 }
 
+/** Varias llaves en UN comando (Upstash cobra por comando). */
+export async function kvMGet(keys: string[]): Promise<unknown[]> {
+  if (!keys.length) return [];
+  const raw = await cmd(["MGET", ...keys]);
+  return (Array.isArray(raw) ? raw : []).map((v) => {
+    try { return typeof v === "string" ? (JSON.parse(v) as unknown) : null; } catch { return null; }
+  });
+}
+
 export async function kvSet(key: string, value: unknown, ttlSec?: number) {
   await cmd(ttlSec ? ["SET", key, JSON.stringify(value), "EX", ttlSec] : ["SET", key, JSON.stringify(value)]);
 }

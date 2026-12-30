@@ -19,7 +19,10 @@ import { upload } from "@vercel/blob/client";
 import { AnthropicStructuredLlm, isEngineError } from "../src/engine";
 import { WhisperTranscriber } from "../src/engine/ingest/whisper";
 import type { Layout } from "../src/engine/media";
-import { runStories } from "../src/engine/story";
+import { defaultBinaries, runBinary } from "../src/engine/media/ffmpeg";
+import { TranscriptSchema } from "../src/engine/schemas/transcript";
+import { applyChange, missedMoments, runStories, StorySchema, type Moment, type Story, type StoryRender } from "../src/engine/story";
+import type { ShortJob, StyleRule } from "../src/engine/shorts/plan";
 import { runLocalPipeline, type PipelineStep } from "../src/engine/pipeline/local";
 
 const LABEL: Record<PipelineStep, string> = {
@@ -74,16 +77,19 @@ export async function publishLocal(dir: string, jobDir: string, jobId: string, i
 }
 
 async function main() {
+  if (process.argv[2] === "--pedidos") return changes();
   const [video, ...rest] = process.argv.slice(2);
   const arg = (k: string) => (rest.includes(k) ? rest[rest.indexOf(k) + 1] : undefined);
   if (!video) {
     console.error('Uso: npm run clipper -- "<grabación de OBS>" [--max 8] [--contexto "GTA RP con amigos"] [--sin-subir]');
     process.exit(1);
   }
-  const subir = !rest.includes("--sin-subir");
-  const base = (process.env.WSO_URL ?? "https://whiteshadow-ops-j4zu.vercel.app").replace(/\/$/, "");
-  const key = process.env.WSO_API_SECRET ?? "";
-  if (subir && !key) throw new Error("Falta WSO_API_SECRET en .env.local (o usa --sin-subir).");
+  const app = appClient();
+  // Sin clave de la app no se sube nada: los videos quedan en tu PC.
+  const subir = !rest.includes("--sin-subir") && Boolean(app);
+  if (!rest.includes("--sin-subir") && !app) console.log("(Sin WSO_API_SECRET en .env.local: los videos se quedan solo en esta PC.)\n");
+  const rules = app ? await app.rules() : [];
+  if (rules.length) console.log(`Aplicando tu estilo: ${rules.length} reglas\n`);
 
   const ac = new AbortController();
   process.on("SIGINT", () => {
@@ -128,12 +134,12 @@ async function main() {
   console.table(rows.map(({ r, c, q }) => ({ revision: q.level.toUpperCase(), gancho: c.hookText, dur: `${Math.round(r.durationSec)}s`, puntos: c.scores.final, notas: q.notes.join(", ") })));
 
   // Historias: si algo falla aquí, los clips normales ya están y se suben igual.
-  let hist: Awaited<ReturnType<typeof runStories>> = { renders: [], dropped: [] };
+  let hist: Awaited<ReturnType<typeof runStories>> = { renders: [], dropped: [], moments: [] };
   let histError: unknown = null;
   if (nHist > 0) {
     console.log("");
     try {
-      hist = await runStories({ videoPath: video, jobDir: res.jobDir, transcript: res.transcript, layout, context, max: nHist }, { llm, signal: ac.signal, log: console.log });
+      hist = await runStories({ videoPath: video, jobDir: res.jobDir, transcript: res.transcript, layout, context, rules, max: nHist }, { llm, signal: ac.signal, log: console.log });
       if (hist.renders.length) {
         console.table(hist.renders.map((r) => ({ revision: r.qa.level.toUpperCase(), historia: r.story.topic, dur: `${Math.round(r.durationSec)}s`, tramos: r.story.beats.length, notas: r.qa.notes.join(", ") })));
         console.log(`Títulos y descripciones: ${res.jobDir}/historias/youtube.md`);
@@ -154,31 +160,127 @@ async function main() {
   console.log(`\nListos para revisar: ${listos}`);
 
   if (histError) process.exitCode = 1;
-  if (!subir) return;
+  // Para poder reeditar después desde la app sin volver a buscar la grabación.
+  await writeFile(join(res.jobDir, "trabajo.json"), JSON.stringify({ video: resolve(video), context, layout }, null, 2), "utf8");
+  if (!subir || !app) return;
   let n = 0;
   const all = [
-    ...hist.renders.map((r) => ({ id: `historia-${r.id}`, path: r.outputPath, sec: r.durationSec, hook: r.story.youtube.titles[0]!, text: r.transcript, qa: r.qa })),
-    ...rows.map(({ r, c, q }) => ({ id: c.id, path: r.outputPath, sec: r.durationSec, hook: c.hookText, text: c.transcriptExcerpt, qa: q })),
+    ...hist.renders.map((r) => ({ path: r.outputPath, body: storyBody(res.jobId, r, hist.moments, hist.renders[0]!.story.topic) })),
+    ...rows.map(({ r, c, q }) => ({
+      path: r.outputPath,
+      body: {
+        session: { id: res.jobId, uid: c.id, recordedAt: recordedAt(res.jobId), title: hist.renders[0]?.story.topic.slice(0, 100) ?? "" },
+        kind: "clip" as const, score: Math.min(100, c.scores.final), hook: c.hookText.slice(0, 80), transcript: c.transcriptExcerpt.slice(0, 4000), qa: { level: q.level, notes: q.notes },
+        topic: hist.renders.find((h) => h.story.beats.some((b) => b.start < c.endTime && b.end > c.startTime))?.story.category ?? "otro",
+      },
+    })),
   ];
   for (const it of all) {
-    if (it.qa.level === "fail") continue;
-    const blob = await upload(`shorts/out/stream-${res.jobId}-${it.id}.mp4`, new Blob([await readFile(it.path)], { type: "video/mp4" }), {
-      access: "public",
-      handleUploadUrl: `${base}/api/engine/upload`,
-      clientPayload: JSON.stringify({ key }),
-      multipart: true,
-      contentType: "video/mp4",
-    });
-    const reg = await fetch(`${base}/api/engine/clips`, {
-      method: "POST",
-      headers: { "x-wso-key": key, "Content-Type": "application/json" },
-      body: JSON.stringify({ result: { url: blob.url, pathname: blob.pathname, durationSec: Math.round(it.sec * 10) / 10 }, hook: it.hook.slice(0, 80), transcript: it.text.slice(0, 4000), qa: { level: it.qa.level, notes: it.qa.notes } }),
-    });
-    if (!reg.ok) throw new Error(`La app respondió ${reg.status} al registrar el clip (¿WSO_API_SECRET correcto?).`);
+    if (it.body.qa.level === "fail") continue;
+    await app.publish(it.path, it.body);
     n++;
-    console.log(`↑ subido: ${it.hook}`);
+    console.log(`↑ en tu biblioteca: ${it.body.hook}`);
   }
-  console.log(`\n${n} clips subidos. Revísalos en WhiteShadow → Contenido → Motor.`);
+  console.log(`\n${n} videos en WhiteShadow → Contenido → Clips.`);
+}
+
+/** "2026-12-29-23-19-39" (nombre de OBS) → fecha local en ISO. Si el archivo se llama distinto, la fecha de hoy. */
+export function recordedAt(jobId: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{2})/.exec(jobId);
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])) : new Date();
+  return (Number.isNaN(d.getTime()) ? new Date() : d).toISOString();
+}
+
+export function storyBody(jobId: string, r: StoryRender, moments: Moment[], title: string) {
+  return {
+    session: { id: jobId, uid: r.story.uid ?? r.id, recordedAt: recordedAt(jobId), title: title.slice(0, 100) },
+    kind: "historia" as const, topic: r.story.category, score: r.story.score, youtube: r.story.youtube,
+    steps: r.story.beats.map((b) => ({ at: b.start, label: b.label })),
+    missed: missedMoments(moments, r.story.beats).slice(0, 6).map((m) => ({ at: m.start, what: m.what, power: m.power })),
+    hook: r.story.youtube.titles[0]!.slice(0, 80), transcript: r.transcript.slice(0, 4000), qa: { level: r.qa.level, notes: r.qa.notes },
+  };
+}
+
+/** Lo que habla con tu app. Regresa null si no pusiste la clave. */
+function appClient() {
+  const base = (process.env.WSO_URL ?? "https://whiteshadow-ops-j4zu.vercel.app").replace(/\/$/, "");
+  const key = (process.env.WSO_API_SECRET ?? "").trim();
+  if (!key) return null;
+  const call = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
+    const res = await fetch(`${base}${path}`, { ...init, headers: { "x-wso-key": key, "Content-Type": "application/json" } });
+    const json = (await res.json().catch(() => null)) as (T & { message?: string }) | null;
+    if (!res.ok || !json) throw new Error(`La app respondió ${res.status}: ${json?.message ?? "sin detalle"}`);
+    return json;
+  };
+  return {
+    rules: async () => (await call<{ rules: StyleRule[] }>("/api/engine/style").catch((e) => { console.log(`(No pude leer tu estilo: ${e.message})`); return { rules: [] }; })).rules.map((x) => x.text),
+    pending: async () => (await call<{ jobs: ShortJob[] }>("/api/engine/jobs")).jobs.filter((x) => x.session && x.change && (x.change.status === "pending" || x.change.status === "working")),
+    status: (id: string, status: "working" | "failed", reply = "") => call(`/api/engine/jobs/${id}`, { method: "PATCH", body: JSON.stringify({ action: "change-status", status, reply: reply.slice(0, 300) }) }),
+    /** Sube una versión ligera: se ve igual en el celular y cuida el espacio gratis. El original se queda en tu PC. */
+    publish: async (path: string, body: Record<string, unknown> & { session: { id: string; uid: string } }) => {
+      const light = `${path}.app.mp4`;
+      try {
+        await runBinary(defaultBinaries().ffmpeg, ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-i", path, "-c:v", "libx264", "-preset", "medium", "-crf", "27", "-maxrate", "2500k", "-bufsize", "5000k", "-r", "30", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", light], { timeoutMs: 10 * 60_000 });
+        const blob = await upload(`shorts/out/${body.session.id}-${body.session.uid}.mp4`, new Blob([await readFile(light)], { type: "video/mp4" }), {
+          access: "public", handleUploadUrl: `${base}/api/engine/upload`, clientPayload: JSON.stringify({ key }), multipart: true, contentType: "video/mp4",
+        });
+        const { stdout } = await runBinary(defaultBinaries().ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", light], { timeoutMs: 30_000 });
+        await call("/api/engine/clips", { method: "POST", body: JSON.stringify({ ...body, result: { url: blob.url, pathname: blob.pathname, durationSec: Math.round(Number(stdout) * 10) / 10 || 0 } }) });
+      } finally {
+        await rm(light, { force: true });
+      }
+    },
+  };
+}
+
+/** `npm run clipper -- --pedidos --out <carpeta>`: aplica los cambios que pediste en la app. */
+async function changes() {
+  const app = appClient();
+  if (!app) return console.log("Sin WSO_API_SECRET en .env.local: no hay pedidos que revisar.");
+  const out = resolve(process.argv.includes("--out") ? process.argv[process.argv.indexOf("--out") + 1]! : "./out/streams");
+  const todo = await app.pending();
+  if (!todo.length) return console.log("No hay cambios pedidos.");
+  const llm = new AnthropicStructuredLlm();
+  const rules = await app.rules();
+  for (const job of todo) {
+    const { id, uid } = job.session!;
+    try {
+      await app.status(job.id, "working");
+      // `basename`: el id viene de la app; nunca sale de la carpeta de trabajos.
+      const jobDir = join(out, basename(id));
+      const work = JSON.parse(await readFile(join(jobDir, "trabajo.json"), "utf8").catch(() => { throw new Error("Esa grabación no está en esta PC."); })) as { video: string; context: string; layout: Layout };
+      const transcript = TranscriptSchema.parse(JSON.parse(await readFile(join(jobDir, "transcript.json"), "utf8")));
+      const story = await loadStory(jobDir, uid);
+      const r = await applyChange({ videoPath: work.video, jobDir, transcript, layout: work.layout, context: work.context, rules, story, note: job.change!.note }, { llm, log: console.log });
+      const body = storyBody(id, r.render, r.moments, job.session!.title);
+      await app.publish(r.render.outputPath, { ...body, kind: job.kind, reply: r.reply });
+      await publishOne(join(out, "LISTOS"), `${id} - CORREGIDO - ${safeName(r.render.story.youtube.titles[0]!)}.mp4`, r.render.outputPath);
+      console.log(`✔ ${r.reply}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`⚠ ${job.hook}: ${msg}`);
+      await app.status(job.id, "failed", msg).catch(() => {});
+      process.exitCode = 1;
+    }
+  }
+}
+
+/** La historia por su uid; si es un clip simple, se convierte en historia de un tramo para poder editarla. */
+export async function loadStory(jobDir: string, uid: string): Promise<Story> {
+  const stories = StorySchema.array().parse(JSON.parse(await readFile(join(jobDir, "historias.json"), "utf8").catch(() => "[]")));
+  const s = stories.find((x) => x.uid === uid);
+  if (s) return s;
+  const clips = (JSON.parse(await readFile(join(jobDir, "clips.json"), "utf8").catch(() => "{}")) as { clips?: { id: string; startTime: number; endTime: number; hookText: string; scores: { final: number } }[] }).clips ?? [];
+  const c = clips.find((x) => x.id === uid);
+  if (!c) throw new Error("No encontré ese video en la carpeta del trabajo.");
+  const title = c.hookText.padEnd(5, ".").slice(0, 80);
+  return StorySchema.parse({ uid, topic: title, score: Math.min(100, c.scores.final), beats: [{ start: c.startTime, end: c.endTime, label: c.hookText.slice(0, 26) }], youtube: { titles: [title, title, title], description: `${title} en GTA.`.padEnd(10, "."), hashtags: ["#GTAVI"], thumbnail: "El momento más fuerte" } });
+}
+
+async function publishOne(dir: string, name: string, from: string) {
+  await mkdir(dir, { recursive: true });
+  await rm(join(dir, name), { force: true });
+  await link(from, join(dir, name)).catch(() => copyFile(from, join(dir, name)));
 }
 
 if (process.argv[1]?.endsWith("clipper.ts")) {

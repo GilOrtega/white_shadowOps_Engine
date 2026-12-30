@@ -36,7 +36,7 @@ export function resolveBeats(
     else if (i === 0) return { ok: false, reason: "muy_corta" };
   }
   const totalSec = round2(out.reduce((n, b) => n + b.end - b.start, 0));
-  if (out.length < 2 || totalSec < min) return { ok: false, reason: "muy_corta" };
+  if (!out.length || totalSec < min) return { ok: false, reason: "muy_corta" };
   if (totalSec > max) return { ok: false, reason: "muy_larga" };
   return { ok: true, beats: out, totalSec };
 }

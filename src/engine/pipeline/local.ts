@@ -98,7 +98,7 @@ export async function runLocalPipeline(input: LocalPipelineInput, deps: LocalPip
   const keyPath = join(jobDir, "version.txt");
   if (cacheKey && (await readFile(keyPath, "utf8").catch(() => "")) !== cacheKey) {
     if (await exists(join(jobDir, "historias.json"))) await rename(join(jobDir, "historias.json"), join(jobDir, "historias.anterior.json"));
-    for (const f of ["audio.mp3", "loudness.json", "transcript.json", "clips.json", "renders", "historias"]) await rm(join(jobDir, f), { recursive: true, force: true });
+    for (const f of ["audio.mp3", "loudness.json", "transcript.json", "clips.json", "momentos.json", "renders", "historias"]) await rm(join(jobDir, f), { recursive: true, force: true });
     await writeFile(keyPath, cacheKey, "utf8");
   }
 

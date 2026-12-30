@@ -1,5 +1,5 @@
-import { ShortJobSchema, type ShortJob } from "@/engine/shorts/plan";
-import { kvConfigured, kvGet, kvSet } from "./kv";
+import { ShortJobSchema, StyleRulesSchema, type ShortJob, type StyleRule } from "@/engine/shorts/plan";
+import { kvConfigured, kvGet, kvMGet, kvSet } from "./kv";
 
 /**
  * Trabajos de Shorts en Upstash y disparo del editor en GitHub Actions.
@@ -7,9 +7,10 @@ import { kvConfigured, kvGet, kvSet } from "./kv";
  */
 const IDS = "wso:shorts:ids";
 const key = (id: string) => `wso:shorts:${id}`;
-const KEEP = 20;
-/** Los trabajos se borran solos a los 30 días. */
-const TTL = 30 * 24 * 3600;
+const KEEP = 200;
+/** Los trabajos se borran solos a los 6 meses. */
+const TTL = 180 * 24 * 3600;
+const STYLE = "wso:shorts:style";
 
 export const REPO = process.env.ENGINE_REPO || "GilOrtega/white_shadowops_engine";
 export const WORKFLOW = "render-short.yml";
@@ -28,9 +29,15 @@ export async function saveJob(job: ShortJob) {
 
 export async function listJobs(): Promise<ShortJob[]> {
   const ids = (await kvGet<string[]>(IDS)) ?? [];
-  const jobs = await Promise.all(ids.map(getJob));
-  return jobs.filter((j): j is ShortJob => Boolean(j) && j!.status !== "discarded");
+  const jobs = (await kvMGet(ids.map(key))).map((raw) => ShortJobSchema.safeParse(raw));
+  return jobs.flatMap((p) => (p.success && p.data.status !== "discarded" ? [p.data] : []));
 }
+
+export async function getStyle(): Promise<StyleRule[]> {
+  const p = StyleRulesSchema.safeParse(await kvGet<unknown>(STYLE));
+  return p.success ? p.data : [];
+}
+export const saveStyle = (rules: StyleRule[]) => kvSet(STYLE, rules.slice(-30));
 
 export const shortsReady = () => ({
   kv: kvConfigured(),

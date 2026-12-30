@@ -15,7 +15,7 @@ import { publishLocal } from "./clipper";
 const w = (text: string, start: number, end: number) => ({ text, start, end });
 assert.equal(chunkWords([w("agarran", 3.6, 3.9), w("pero", 4, 4.3)], 3, 0.6).length, 1);
 assert.equal(chunkWords([w("agarran", 3.6, 3.9), w("pero", 4, 4.3)], 3, 0.6, [4]).length, 2, "no mezcla frases de dos tramos");
-assert.deepEqual(toOutputTimeline([{ start: 0, end: 4, label: "" }, { start: 9, end: 12, label: "" }, { start: 20, end: 22, label: "" }], []).cuts, [4, 7]);
+assert.deepEqual(toOutputTimeline([{ start: 0, end: 4, label: "", fx: "ninguno" }, { start: 9, end: 12, label: "", fx: "ninguno" }, { start: 20, end: 22, label: "", fx: "ninguno" }], []).cuts, [4, 7]);
 const ass = buildAss({ words: [], clipStart: 0, clipEnd: 5, style: SubtitleStyleSchema.parse({}), width: 1080, height: 1920, hook: { text: "x", durationSec: 2 }, hookTop: 780 });
 assert.match(ass, /Style: Hook,.*,8,90,90,780,1/);
 

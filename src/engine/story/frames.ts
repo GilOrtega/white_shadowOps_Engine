@@ -24,6 +24,23 @@ export function stampAss(durationSec: number, everySec: number): string {
   ].join("\n");
 }
 
+/** El corte ya armado, 1 cuadro por segundo, para que el editor se revise a sí mismo. */
+export async function buildCutSheet(a: { videoPath: string; beats: { start: number; end: number }[]; outDir: string; name: string; bins: MediaBinaries; signal?: AbortSignal }): Promise<{ file: string }[]> {
+  await mkdir(a.outDir, { recursive: true });
+  const secs = a.beats.flatMap((b) => Array.from({ length: Math.max(1, Math.round(b.end - b.start)) }, (_, k) => Math.min(b.end - 0.1, b.start + k + 0.3)));
+  const ev = secs.map((t, i) => `Dialogue: 0,${assTime(i)},${assTime(i + 1)},T,,0,0,0,,${Math.floor(t)}`);
+  const base = stampAss(0, 1).trimEnd();
+  await writeFile(join(a.outDir, `${a.name}.ass`), `${base}\n${ev.join("\n")}\n`, "utf8");
+  // Un cuadro por segundo: buscar cada uno es rápido y no decodifica toda la grabación.
+  for (const [i, t] of secs.entries()) {
+    await runBinary(a.bins.ffmpeg, ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-ss", t.toFixed(2), "-i", resolve(a.videoPath), "-frames:v", "1", "-vf", `scale=${SHEET.cellW}:${SHEET.cellH}`, "-q:v", "5", `${a.name}-c${String(i).padStart(3, "0")}.jpg`], { cwd: a.outDir, timeoutMs: 60_000, signal: a.signal });
+  }
+  await runBinary(a.bins.ffmpeg, ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-framerate", "1", "-i", `${a.name}-c%03d.jpg`, "-vf", `ass=${a.name}.ass,tile=${SHEET.cols}x${SHEET.rows}`, "-fps_mode", "vfr", "-q:v", "5", `${a.name}-hoja-%d.jpg`], { cwd: a.outDir, timeoutMs: 120_000, signal: a.signal });
+  const files = (await readdir(a.outDir)).filter((f) => f.startsWith(`${a.name}-`));
+  for (const f of files) if (/-c\d{3}\.jpg$/.test(f)) await rm(join(a.outDir, f), { force: true });
+  return files.filter((f) => /-hoja-\d+\.jpg$/.test(f)).sort().map((f) => ({ file: join(a.outDir, f) }));
+}
+
 /** Hojas de cuadros de toda la grabación: así Claude VE lo que pasa aunque Gil no lo diga. */
 export async function buildSheets(a: {
   videoPath: string; jobDir: string; durationSec: number; everySec: number; bins: MediaBinaries; signal?: AbortSignal;

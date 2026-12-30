@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Word } from "../schemas/transcript";
+import { TopicSchema, YoutubePackSchema, type Topic } from "../story/schemas";
 
 /**
  * Motor de Shorts, fase 1: "clips del día".
@@ -20,7 +21,7 @@ export const ShortClipSchema = z.object({
 });
 export type ShortClip = z.infer<typeof ShortClipSchema>;
 
-export const ShortStatusSchema = z.enum(["queued", "rendering", "ready", "error", "approved", "discarded"]);
+export const ShortStatusSchema = z.enum(["queued", "rendering", "ready", "error", "approved", "published", "discarded"]);
 export type ShortStatus = z.infer<typeof ShortStatusSchema>;
 
 export const QaSchema = z.object({
@@ -29,7 +30,45 @@ export const QaSchema = z.object({
 });
 export type Qa = z.infer<typeof QaSchema>;
 
+export const ChannelSchema = z.enum(["notgil", "gil"]);
+export type Channel = z.infer<typeof ChannelSchema>;
+export const CHANNEL_LABEL: Record<Channel, string> = { notgil: "NotGilOrtega", gil: "GilOrtega" };
+export const TOPIC_LABEL: Record<Topic, string> = {
+  robos: "Robos", carros: "Carros", persecuciones: "Persecuciones", fails: "Fails", misiones: "Misiones", tips: "Tips", reto: "Reto", tech: "Tech e IA", otro: "Otros",
+};
+
+const MissedSchema = z.object({ at: z.number().min(0), what: z.string().max(160), power: z.number().min(0).max(100) });
+
+/** Lo que solo traen los videos del Clipper: de qué sesión salió, tema, canal y lo que va en YouTube. */
+const libraryFields = {
+  /** Grabación de donde salió. `uid` identifica el video dentro de esa grabación aunque se reedite. */
+  session: z.object({ id: z.string().min(1).max(60), uid: z.string().min(1).max(40), recordedAt: z.string().max(40), title: z.string().max(100).default("") }).nullable().default(null),
+  kind: z.enum(["historia", "clip"]).default("clip"),
+  topic: TopicSchema.default("otro"),
+  channel: ChannelSchema.default("notgil"),
+  score: z.number().min(0).max(100).default(0),
+  youtube: YoutubePackSchema.nullable().default(null),
+  steps: z.array(z.object({ at: z.number().min(0), label: z.string().max(40) })).max(12).default([]),
+  /** Momentos buenos que el editor dejó fuera: se pueden pedir con un toque. */
+  missed: z.array(MissedSchema).max(8).default([]),
+};
+
+export const ChangeSchema = z.object({
+  note: z.string().trim().min(3).max(400),
+  status: z.enum(["pending", "working", "done", "failed"]),
+  at: z.string(),
+  reply: z.string().max(300).default(""),
+});
+
+/** Reglas de edición de Gil: se aplican a todos los videos nuevos. */
+export const StyleRuleSchema = z.object({ id: z.string().max(24), text: z.string().trim().min(3).max(240) });
+export const StyleRulesSchema = z.array(StyleRuleSchema).max(30);
+export type StyleRule = z.infer<typeof StyleRuleSchema>;
+
 export const ShortJobSchema = z.object({
+  ...libraryFields,
+  change: ChangeSchema.nullable().default(null),
+  publishedUrl: z.string().max(300).default(""),
   id: z.string().regex(/^[a-z0-9]{6,24}$/),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -49,6 +88,8 @@ export const ShortJobSchema = z.object({
   error: z.string().max(300).default(""),
 });
 export type ShortJob = z.infer<typeof ShortJobSchema>;
+/** Un Short del celular no trae datos de biblioteca. */
+export const LIBRARY_DEFAULTS = { ...z.object(libraryFields).parse({}), channel: "gil" as const, topic: "reto" as const, change: null, publishedUrl: "" };
 
 /** Lo que manda la app para crear un Short. */
 export const NewShortSchema = z.object({
@@ -59,6 +100,9 @@ export const NewShortSchema = z.object({
 
 /** Lo que manda el Clipper de tu PC para registrar un clip ya editado. */
 export const StreamClipSchema = z.object({
+  ...libraryFields,
+  /** Solo al reeditar: qué cambió. */
+  reply: z.string().max(300).default(""),
   result: z.object({ url: z.string().url().max(600), pathname: z.string().min(1).max(300), durationSec: z.number().min(0).max(600) }),
   hook: z.string().trim().max(80).default(""),
   transcript: z.string().max(4000).default(""),
@@ -73,6 +117,7 @@ export const STATUS_LABEL: Record<ShortStatus, string> = {
   ready: "Listo para revisar",
   error: "Falló",
   approved: "Aprobado",
+  published: "Publicado",
   discarded: "Descartado",
 };
 
@@ -139,4 +184,29 @@ export function mergeWords(parts: { words: Word[]; durationSec: number }[]): { w
 /** "DÍA 3 DE 60" para el día del reto (vacío fuera del reto). */
 export function badgeFor(dayNumber: number, total: number) {
   return dayNumber >= 1 && dayNumber <= total ? `DÍA ${dayNumber} DE ${total}` : "";
+}
+
+export interface LibrarySession { id: string; title: string; recordedAt: string; jobs: ShortJob[] }
+
+/** Agrupa por grabación, de la más nueva a la más vieja. Dentro, primero las historias y luego por puntaje. */
+export function groupSessions(jobs: ShortJob[]): LibrarySession[] {
+  const map = new Map<string, LibrarySession>();
+  for (const j of jobs) {
+    const id = j.session?.id ?? `dia-${j.createdAt.slice(0, 10)}`;
+    const s = map.get(id) ?? { id, title: "", recordedAt: j.session?.recordedAt || j.createdAt, jobs: [] };
+    s.jobs.push(j);
+    map.set(id, s);
+  }
+  const out = [...map.values()];
+  for (const s of out) {
+    s.jobs.sort((a, b) => Number(b.kind === "historia") - Number(a.kind === "historia") || b.score - a.score);
+    s.title = s.jobs.find((j) => j.session?.title)?.session?.title || s.jobs[0]?.hook || "Clips del celular";
+  }
+  return out.sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
+}
+
+/** El mejor video que todavía no publicas. Uno con cambio pendiente no cuenta: aún no está como lo quieres. */
+export function nextToPublish(jobs: ShortJob[]): ShortJob | null {
+  const ok = jobs.filter((j) => (j.status === "approved" || j.status === "ready") && j.qa?.level !== "fail" && (!j.change || j.change.status === "done"));
+  return ok.sort((a, b) => Number(b.status === "approved") - Number(a.status === "approved") || b.score - a.score)[0] ?? null;
 }

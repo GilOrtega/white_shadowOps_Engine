@@ -19,7 +19,7 @@ export class WhisperTranscriber implements Transcriber {
   }
 
   get cacheKey() {
-    return `whisper:${this.model}:2`;
+    return `whisper:${this.model}:3`;
   }
 
   async transcribeFile(audioPath: string, sourceId: string, signal?: AbortSignal): Promise<Transcript> {
