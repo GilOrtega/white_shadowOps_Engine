@@ -85,6 +85,23 @@ export async function runLocalPipeline(input: LocalPipelineInput, deps: LocalPip
   const probe = await probeVideo(videoPath, bins, deps.signal);
   if (!probe.hasAudio) throw new EngineError("INPUT_INVALID", "El video no tiene audio: no hay nada que transcribir");
 
+  // Con pista 2 (solo micrófono) se transcribe tu voz sin los personajes del juego. Si viene muda, la mezcla.
+  let track = 0;
+  if ((probe.audioTracks ?? 1) > 1) {
+    const { stderrTail } = await runBinary(bins.ffmpeg, ["-hide_banner", "-nostdin", "-i", videoPath, "-map", "0:a:1", "-vn", "-af", "volumedetect", "-f", "null", "-"], { timeoutMs: 30 * 60_000, signal: deps.signal });
+    const max = Number(/max_volume:\s*(-?[\d.]+|-inf)/.exec(stderrTail)?.[1]);
+    if (Number.isFinite(max) && max > -50) track = 1;
+  }
+
+  // Trabajo hecho con una transcripción vieja: se rehace todo lo que depende de ella.
+  const cacheKey = deps.transcriber.cacheKey && `${deps.transcriber.cacheKey}:pista${track + 1}`;
+  const keyPath = join(jobDir, "version.txt");
+  if (cacheKey && (await readFile(keyPath, "utf8").catch(() => "")) !== cacheKey) {
+    if (await exists(join(jobDir, "historias.json"))) await rename(join(jobDir, "historias.json"), join(jobDir, "historias.anterior.json"));
+    for (const f of ["audio.mp3", "loudness.json", "transcript.json", "clips.json", "renders", "historias"]) await rm(join(jobDir, f), { recursive: true, force: true });
+    await writeFile(keyPath, cacheKey, "utf8");
+  }
+
   // 1) Audio: mono 16 kHz MP3 (~30 MB por hora) → subida rápida y barata.
   const audioPath = join(jobDir, "audio.mp3");
   if (await exists(audioPath)) emit({ type: "step", step: "audio", status: "cached" });
@@ -94,7 +111,7 @@ export async function runLocalPipeline(input: LocalPipelineInput, deps: LocalPip
     try {
       await runBinary(
         bins.ffmpeg,
-        ["-hide_banner", "-nostdin", "-y", "-i", videoPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "48k", part],
+        ["-hide_banner", "-nostdin", "-y", "-i", videoPath, "-map", `0:a:${track}`, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "48k", part],
         { timeoutMs: 30 * 60_000, signal: deps.signal },
       );
       await rename(part, audioPath);
@@ -102,7 +119,7 @@ export async function runLocalPipeline(input: LocalPipelineInput, deps: LocalPip
       await rm(part, { force: true });
       throw err;
     }
-    emit({ type: "step", step: "audio", status: "done" });
+    emit({ type: "step", step: "audio", status: "done", detail: track ? "solo tu micrófono" : undefined });
   }
 
   // 1b) Volumen por segundo → momentos de volumen alto (gritos, reacciones)

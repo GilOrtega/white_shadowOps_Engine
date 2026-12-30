@@ -15,6 +15,9 @@ Estructura de cada historia:
 3. La acción fuerte (6-14 s) con aire, sin cortarla de más.
 4. El resultado: el dinero, el premio o el fail. Si se ve una cantidad en pantalla, ponla en el label.
 
+Antes de cerrar una historia, revisa qué pasa DESPUÉS de tu último tramo con el mismo carro, personaje o misión. Si vienen saltos, un choque, una persecución, un fail o una reacción, ESE es el final y va incluido, con aire. Los momentos de volumen alto casi siempre son el clímax: si tu historia deja fuera uno que le pertenece, está incompleta.
+La preparación (menús, tienda, comprar, modificar el carro, manejar hacia el lugar) ocupa como máximo la mitad del Short: escoge solo los pasos que más se notan.
+
 Reglas:
 - La suma de los tramos queda entre 25 y 55 segundos.
 - Los segundos salen de los cuadros o de la transcripción. No los inventes.

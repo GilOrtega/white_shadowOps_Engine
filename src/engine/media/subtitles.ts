@@ -50,13 +50,15 @@ export function wordsInClip(words: Word[], clipStart: number, clipEnd: number): 
 }
 
 /** Agrupa en chunks cortos: corta por tamaño, por pausas y por fin de frase. */
-export function chunkWords(words: RelWord[], maxWords: number, maxGapSec: number): RelWord[][] {
+export function chunkWords(words: RelWord[], maxWords: number, maxGapSec: number, cuts: number[] = []): RelWord[][] {
   const chunks: RelWord[][] = [];
   let cur: RelWord[] = [];
   for (const w of words) {
     const prev = cur.at(-1);
     const gap = prev ? w.start - prev.end : 0;
-    if (cur.length >= maxWords || (prev && gap > maxGapSec)) {
+    // Un corte de video entre dos palabras: no se mezclan frases de momentos distintos.
+    const cut = prev && cuts.some((c) => prev.start < c && w.start >= c - 0.01);
+    if (cur.length >= maxWords || cut || (prev && gap > maxGapSec)) {
       chunks.push(cur);
       cur = [];
     }
@@ -89,10 +91,14 @@ export function buildAss(args: {
   labels?: { text: string; start: number; end: number }[];
   /** Distancia desde arriba de los `labels`, en px. */
   labelTop?: number;
+  /** Distancia desde arriba del gancho, en px. Sin esto va al 14% del alto. */
+  hookTop?: number;
+  /** Segundos donde se unen dos tramos. */
+  cuts?: number[];
 }): string {
   const { style } = args;
   const rel = wordsInClip(args.words, args.clipStart, args.clipEnd);
-  const chunks = chunkWords(rel, style.maxWordsPerChunk, style.maxGapSec);
+  const chunks = chunkWords(rel, style.maxWordsPerChunk, style.maxGapSec, args.cuts);
   const fmt = (t: string) => escapeAss(style.uppercase ? t.toLocaleUpperCase("es-MX") : t);
   const hl = hexToAss(style.highlightColor);
 
@@ -140,7 +146,7 @@ export function buildAss(args: {
       0,
       8, // arriba-centro
       90, 90,
-      Math.round(args.height * 0.14),
+      args.hookTop ?? Math.round(args.height * 0.14),
       1,
     ].join(","),
     // Etiqueta: pequeña, lima sobre caja negra, arriba-izquierda.

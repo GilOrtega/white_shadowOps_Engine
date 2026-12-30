@@ -13,7 +13,8 @@
  * Requiere en .env.local: ANTHROPIC_API_KEY, WSO_URL, WSO_API_SECRET. Y ffmpeg + Python con `pip install -r engine/requirements.txt`.
  * Es reanudable: si se corta, vuelve a correr el mismo comando.
  */
-import { readFile } from "node:fs/promises";
+import { copyFile, link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { upload } from "@vercel/blob/client";
 import { AnthropicStructuredLlm, isEngineError } from "../src/engine";
 import { WhisperTranscriber } from "../src/engine/ingest/whisper";
@@ -46,6 +47,30 @@ export function gameRect(x: number, y: number, w: number, h: number) {
   const below = 1 - (y + h);
   if (overlap <= 0.1 || Math.max(above, below) < 0.5) return { x: 0.2, y: 0, w: 0.6, h: 1 };
   return below >= above ? { x: 0.2, y: y + h, w: 0.6, h: below } : { x: 0.2, y: 0, w: 0.6, h: above };
+}
+
+const safeName = (s: string) => s.normalize("NFC").replace(/[^\p{L}\p{N} _-]+/gu, "").replace(/\s+/g, " ").trim().slice(0, 60).trim() || "sin titulo";
+
+/** Copia (o enlaza, sin gastar disco) los videos a una sola carpeta. Reemplaza solo lo que esta misma grabación dejó antes. */
+export async function publishLocal(dir: string, jobDir: string, jobId: string, items: { kind: string; title: string; path: string; qa: string }[], md: string | null) {
+  await mkdir(dir, { recursive: true });
+  const manifest = join(jobDir, "listos.json");
+  const old = JSON.parse(await readFile(manifest, "utf8").catch(() => "[]")) as string[];
+  for (const f of old) await rm(join(dir, basename(f)), { force: true });
+  const names: string[] = [];
+  const put = async (from: string, name: string) => {
+    const to = join(dir, name);
+    await rm(to, { force: true });
+    await link(from, to).catch(() => copyFile(from, to));
+    names.push(name);
+  };
+  for (const [i, it] of items.entries()) {
+    if (it.qa === "fail") continue;
+    await put(it.path, `${jobId} - ${i + 1} ${it.kind} - ${safeName(it.title)}.mp4`);
+  }
+  if (md) await put(md, `${jobId} - TITULOS Y DESCRIPCIONES.txt`);
+  await writeFile(manifest, JSON.stringify(names, null, 2), "utf8");
+  return dir;
 }
 
 async function main() {
@@ -120,6 +145,13 @@ async function main() {
       console.error(`⚠ Las historias fallaron: ${err instanceof Error ? err.message : err}`);
     }
   }
+
+  // Todo junto y con nombres que se entienden, para subir desde ahí.
+  const listos = await publishLocal(resolve(arg("--out") ?? "./out/streams", "LISTOS"), res.jobDir, res.jobId, [
+    ...hist.renders.map((r) => ({ kind: "HISTORIA", title: r.story.youtube.titles[0]!, path: r.outputPath, qa: r.qa.level })),
+    ...rows.map(({ r, c, q }) => ({ kind: "CLIP", title: c.hookText, path: r.outputPath, qa: q.level })),
+  ], hist.renders.length ? join(res.jobDir, "historias", "youtube.md") : null);
+  console.log(`\nListos para revisar: ${listos}`);
 
   if (histError) process.exitCode = 1;
   if (!subir) return;

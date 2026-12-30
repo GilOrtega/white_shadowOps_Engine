@@ -139,6 +139,8 @@ export function buildListenUrl(o: z.infer<typeof DeepgramOptionsSchema>, callbac
 }
 
 export interface Transcriber {
+  /** Cambia cuando cambia la calidad (modelo, limpieza): obliga a transcribir de nuevo un trabajo viejo. */
+  readonly cacheKey?: string;
   transcribeFile(audioPath: string, sourceId: string, signal?: AbortSignal): Promise<Transcript>;
 }
 

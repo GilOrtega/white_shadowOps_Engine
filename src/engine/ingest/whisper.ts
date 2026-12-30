@@ -14,10 +14,18 @@ export class WhisperTranscriber implements Transcriber {
     private readonly opts: { python?: string; script?: string; model?: string; device?: string; language?: string } = {},
   ) {}
 
+  private get model() {
+    return this.opts.model ?? process.env.WHISPER_MODEL ?? "large-v3-turbo";
+  }
+
+  get cacheKey() {
+    return `whisper:${this.model}:2`;
+  }
+
   async transcribeFile(audioPath: string, sourceId: string, signal?: AbortSignal): Promise<Transcript> {
     const out = `${audioPath}.whisper.json`;
     const env = {
-      WHISPER_MODEL: this.opts.model ?? process.env.WHISPER_MODEL ?? "small",
+      WHISPER_MODEL: this.model,
       WHISPER_DEVICE: this.opts.device ?? process.env.WHISPER_DEVICE ?? "auto",
       WHISPER_LANG: this.opts.language ?? "es",
     };

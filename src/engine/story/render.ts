@@ -43,7 +43,7 @@ export async function renderStory(
   const assFile = `${job.id}.ass`;
   await writeFile(join(dir, assFile), buildAss({
     words: t.words, clipStart: 0, clipEnd: t.totalSec, style: SubtitleStyleSchema.parse({}),
-    width: output.width, height: output.height, labels: t.labels, labelTop: Math.round(output.height * topRatio) + 40,
+    width: output.width, height: output.height, labels: t.labels, cuts: t.cuts, labelTop: Math.round(output.height * topRatio) + 40,
   }), "utf8");
 
   const part = `${job.id}.part.mp4`;
