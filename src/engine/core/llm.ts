@@ -68,6 +68,8 @@ export function workspaceHeaders(): Record<string, string> | undefined {
 export class AnthropicStructuredLlm implements StructuredLlm {
   private readonly client: Anthropic;
   private readonly defaultModel: string;
+  /** Modelos que rechazan `tool_choice` forzado: se les pide la herramienta en el prompt y se valida igual. */
+  private readonly noForcedTool = new Set<string>();
 
   constructor(opts: { apiKey?: string; defaultModel?: string; client?: Anthropic } = {}) {
     const env = opts.client && opts.defaultModel ? undefined : getEngineEnv();
@@ -77,7 +79,7 @@ export class AnthropicStructuredLlm implements StructuredLlm {
         apiKey: opts.apiKey ?? env?.ANTHROPIC_API_KEY,
         defaultHeaders: workspaceHeaders(),
         maxRetries: 3, // 429 / 5xx / errores de red con backoff exponencial
-        timeout: 120_000,
+        timeout: 300_000,
       });
     this.defaultModel = opts.defaultModel ?? env!.WSO_MINER_MODEL;
   }
@@ -114,19 +116,32 @@ export class AnthropicStructuredLlm implements StructuredLlm {
       if (req.signal?.aborted) throw new EngineError("ABORTED", "Operación cancelada");
 
       let res: Anthropic.Messages.Message;
-      try {
-        res = await this.client.messages.create(
+      const send = () => {
+        const forced = !this.noForcedTool.has(model);
+        const maxTokens = req.maxTokens ?? 4096;
+        return this.client.messages.create(
           {
             model,
-            max_tokens: req.maxTokens ?? 4096,
+            // Sin forzar, el modelo puede razonar antes de responder: necesita espacio extra.
+            max_tokens: forced ? maxTokens : Math.max(maxTokens * 2, 12_000),
             ...(req.effort ? { output_config: { effort: req.effort } } : {}),
-            system: req.system,
+            system: forced ? req.system : `${req.system}\n\nEntrega tu respuesta únicamente llamando a la herramienta ${tool.name}, una sola vez.`,
             tools: [tool],
-            tool_choice: { type: "tool", name: tool.name },
+            tool_choice: forced ? { type: "tool", name: tool.name } : { type: "auto" },
             messages,
           },
           { signal: req.signal },
         );
+      };
+      try {
+        try {
+          res = await send();
+        } catch (err) {
+          const rejected = err instanceof Anthropic.APIError && err.status === 400 && /tool_choice/.test(String(err.message));
+          if (!rejected || this.noForcedTool.has(model)) throw err;
+          this.noForcedTool.add(model);
+          res = await send();
+        }
       } catch (cause) {
         if (cause instanceof Anthropic.APIUserAbortError) {
           throw new EngineError("ABORTED", "Operación cancelada", { cause });

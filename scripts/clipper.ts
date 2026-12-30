@@ -151,7 +151,7 @@ async function main() {
 
 if (process.argv[1]?.endsWith("clipper.ts")) {
   main().catch((err) => {
-    console.error(isEngineError(err) ? `\n${err.code}: ${err.message}\n${err.details ?? ""}` : err);
+    console.error(isEngineError(err) ? `\n${err.code}: ${err.message}\n${err.details === undefined ? "" : typeof err.details === "string" ? err.details : JSON.stringify(err.details, null, 2)}` : err);
     process.exit(1);
   });
 }
