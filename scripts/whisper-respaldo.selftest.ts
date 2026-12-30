@@ -15,8 +15,8 @@ fs.writeFileSync(process.argv[3],JSON.stringify({durationSec:5,segments:[{start:
   const warns: string[] = []; const orig = console.warn; console.warn = (m: string) => { warns.push(m); };
   const w = new WhisperTranscriber({ python: process.execPath, script, model: "large-v3-turbo" });
   assert.equal((await w.transcribeFile(join(dir, "a.mp3"), "x")).segments[0]!.text, "hola");
-  assert.match(warns[0]!, /large-v3-turbo falló.*mkl_malloc/s);
-  await assert.rejects(w.transcribeFile(join(dir, "malo.mp3"), "x"), /mkl_malloc.*small/s);
+  assert.match(warns[0]!, /large-v3-turbo falló[^]*mkl_malloc/);
+  await assert.rejects(w.transcribeFile(join(dir, "malo.mp3"), "x"), /mkl_malloc[^]*small/);
   console.warn = orig;
   console.log("whisper respaldo OK ✔");
 })().catch((e) => { console.error(e); process.exit(1); });
