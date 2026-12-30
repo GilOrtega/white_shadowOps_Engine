@@ -31,6 +31,7 @@ export const SECTIONS: Section[] = [
   ] },
   { id: "contenido", label: "Contenido", icon: "calendar", items: [
     { href: "/contenido", label: "Semana", icon: "calendar" },
+    { href: "/clips", label: "Clips", icon: "play" },
     { href: "/radar", label: "Radar", icon: "search" },
     { href: "/crew", label: "Estudio", icon: "sparkles" },
     { href: "/engine", label: "Motor", icon: "video" },

@@ -36,7 +36,7 @@ export function resolveBeats(
     else if (i === 0) return { ok: false, reason: "muy_corta" };
   }
   const totalSec = round2(out.reduce((n, b) => n + b.end - b.start, 0));
-  if (out.length < 2 || totalSec < min) return { ok: false, reason: "muy_corta" };
+  if (!out.length || totalSec < min) return { ok: false, reason: "muy_corta" };
   if (totalSec > max) return { ok: false, reason: "muy_larga" };
   return { ok: true, beats: out, totalSec };
 }
@@ -45,8 +45,10 @@ export function resolveBeats(
 export function toOutputTimeline(beats: Beat[], words: Word[]) {
   const outWords: Word[] = [];
   const labels: { text: string; start: number; end: number }[] = [];
+  const cuts: number[] = [];
   let at = 0;
   for (const b of beats) {
+    if (at > 0) cuts.push(at);
     const len = b.end - b.start;
     for (const w of words) {
       if (w.end <= b.start || w.start >= b.end) continue;
@@ -55,5 +57,5 @@ export function toOutputTimeline(beats: Beat[], words: Word[]) {
     if (b.label.trim()) labels.push({ text: b.label.trim(), start: at, end: at + Math.min(len, 4) });
     at += len;
   }
-  return { words: outWords, labels, totalSec: at };
+  return { words: outWords, labels, cuts, totalSec: at };
 }

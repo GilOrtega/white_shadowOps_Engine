@@ -34,7 +34,8 @@ function ShortsStudio({ hq, today }: { hq: HqState; today: string }) {
       const res = await fetch("/api/engine/jobs", { headers: { "x-wso-key": hq.accessKey }, cache: "no-store" });
       const json = (await res.json().catch(() => null)) as { jobs?: ShortJob[]; ready?: Ready; message?: string } | null;
       if (!res.ok) throw new Error(json?.message ?? "No se pudo cargar tus Shorts.");
-      setJobs(json?.jobs ?? []);
+      // Los videos de tus grabaciones viven en Clips.
+      setJobs((json?.jobs ?? []).filter((j) => !j.session));
       setReady(json?.ready ?? null);
       setLoadErr(null);
     } catch (e) {

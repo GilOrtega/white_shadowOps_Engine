@@ -101,6 +101,8 @@ export const VideoProbeSchema = z.object({
   height: z.number().int().positive(),
   fps: z.number().positive(),
   hasAudio: z.boolean(),
+  /** OBS puede grabar varias pistas: 1 = todo mezclado, 2 = solo el micrófono. */
+  audioTracks: z.number().int().nonnegative().optional(),
   videoCodec: z.string(),
 });
 export type VideoProbe = z.infer<typeof VideoProbeSchema>;

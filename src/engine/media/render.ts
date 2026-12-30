@@ -68,6 +68,8 @@ export async function renderClip(input: RenderJobInput, deps: RenderDeps = {}): 
       width: job.output.width,
       height: job.output.height,
       hook: job.hook,
+      // Con cámara arriba, el gancho va al inicio del panel del juego: no tapa la cara.
+      hookTop: job.layout.mode === "split" ? Math.round(job.output.height * job.layout.topRatio) + 50 : undefined,
     });
     await writeFile(join(workDir, assFile), ass, "utf8");
   }

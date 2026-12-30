@@ -186,6 +186,7 @@ export async function probeVideo(path: string, bins = defaultBinaries(), signal?
     height,
     fps: parseRate(v.avg_frame_rate) || parseRate(v.r_frame_rate) || 30,
     hasAudio: raw.data.streams.some((s) => s.codec_type === "audio"),
+    audioTracks: raw.data.streams.filter((s) => s.codec_type === "audio").length,
     videoCodec: v.codec_name ?? "unknown",
   });
   if (!probe.success) throw new EngineError("MEDIA_PROBE_FAILED", z.prettifyError(probe.error));
