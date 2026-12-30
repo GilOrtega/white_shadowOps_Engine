@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CHANNEL_LABEL, groupSessions, nextToPublish, TOPIC_LABEL, type Channel, type ShortJob, type StyleRule } from "@/engine/shorts/plan";
 import { TOPICS, type Topic } from "@/engine/story/schemas";
 import { useHq } from "@/hq/store";
+import { PcPanel } from "./PcPanel";
 import { btn, Icon, input, Loading, PageTitle } from "../hq/ui";
 
 /**
@@ -98,6 +99,7 @@ export function ClipLibrary({ accessKey }: { accessKey: string }) {
       {err && accessKey && <p role="status" className="glass rounded-2xl p-4 text-[14px] text-amber">{err}</p>}
       {jobs === null ? <Loading /> : (
         <>
+          {accessKey && <PcPanel api={api} onFinished={refresh} />}
           {next && <NextUp job={next} onOpen={() => setOpenId(next.id)} />}
           {list.length > 0 && (
             <div className="flex flex-col gap-3">
@@ -120,7 +122,7 @@ export function ClipLibrary({ accessKey }: { accessKey: string }) {
           {list.length === 0 && !err && accessKey && (
             <div className="glass rounded-[22px] p-6">
               <p className="font-display text-[19px] font-semibold">Aquí van a caer tus clips</p>
-              <p className="mt-1 text-[15px] text-mute">Graba en OBS y abre 2-HACER-CLIPS en tu PC. Cuando termine, los ves aquí.</p>
+              <p className="mt-1 text-[15px] text-mute">Graba en OBS. Cuando pares la grabación, tu PC saca los clips y los ves aquí.</p>
             </div>
           )}
           {list.length > 0 && shown.length === 0 && <p className="text-[15px] text-mute">Nada por aquí con esos filtros.</p>}

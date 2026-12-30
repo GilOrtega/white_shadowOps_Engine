@@ -3,6 +3,7 @@ import { z } from "zod";
 import { checkKey, deny } from "@/hq/server/auth";
 import { ChannelSchema } from "@/engine/shorts/plan";
 import { TopicSchema } from "@/engine/story/schemas";
+import { getOrders, saveOrders } from "@/hq/server/pc";
 import { dispatchRender, getJob, getStyle, saveJob, saveStyle } from "@/hq/server/shorts";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -105,5 +106,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
     }
   }
   await saveJob(next);
+  // Después de guardar: que la PC no llegue antes que el cambio.
+  if (b.action === "change") await saveOrders({ ...(await getOrders()), changes: true });
   return Response.json({ job: next });
 }
